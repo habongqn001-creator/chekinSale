@@ -1,0 +1,58 @@
+﻿node : D:\New folder\re
+mix_-sales-&-sup-demo\n
+ode_modules\.bin\vite:2
+At line:1 char:1
++ node .\node_modules\.
+bin\vite 2>&1 | 
+Out-File -FilePath 
+error_vite.tx ...
++ ~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~
+    + CategoryInfo     
+         : NotSpecifi  
+  ed: (D:\New folder   
+ \r...les\.bin\vite    
+:2:String) [], Rem    
+oteException
+    + FullyQualifiedEr 
+   rorId : NativeComm  
+  andError
+ 
+basedir=$(dirname 
+"$(echo "$0" | sed -e 
+'s,\\,/,g')")
+          ^^^^^^^
+
+SyntaxError: missing ) 
+after argument list
+    at wrapSafe (node:i
+nternal/modules/cjs/loa
+der:1735:18)
+    at Module._compile 
+(node:internal/modules/
+cjs/loader:1778:20)
+    at Object..js (node
+:internal/modules/cjs/l
+oader:1936:10)
+    at Module.load (nod
+e:internal/modules/cjs/
+loader:1525:32)
+    at Module._load (no
+de:internal/modules/cjs
+/loader:1327:12)
+    at TracingChannel.t
+raceSync (node:diagnost
+ics_channel:328:14)
+    at wrapModuleLoad (
+node:internal/modules/c
+js/loader:245:24)
+    at Module.executeUs
+erEntryPoint [as 
+runMain] (node:internal
+/modules/run_main:154:5
+)
+    at node:internal/ma
+in/run_main_module:33:4
+7
+
+Node.js v24.13.1
