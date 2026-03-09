@@ -34,7 +34,7 @@ function getOrigin(): string {
 }
 
 function getClientId(origin: string): string {
-  if (origin === 'https://supplier-invoice-matching-tool-573735243623.us-west1.run.app') {
+  if (origin === 'https://sales-5f40aweaa-habongqn001-6272s-projects.vercel.app') {
     return '6fba5a54-1729-4c41-b444-8992ae22c909';
   }
   return '51f81489-12ee-4a9e-aaae-a2591f45987d';
