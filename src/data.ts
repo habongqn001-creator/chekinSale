@@ -1,5 +1,45 @@
-import { User, Customer, Task, Visit, OrderRequest, KPISaleMonth, WeeklyPlan, Product, CartItem, SpecialPriceRequest, Suggestion, Voucher, VoucherEligibility, Plan, PlanLine } from './types';
+import { User, Customer, Task, Visit, OrderRequest, KPISaleMonth, WeeklyPlan, Product, CartItem, SpecialPriceRequest, Suggestion, Voucher, VoucherEligibility, Plan, PlanLine, UserSettings, Lang } from './types';
 import { todayVNDate, toDateOnlyVN } from './utils';
+import {
+  normalizeOrderStatus,
+  normalizePlanStatus,
+  normalizeSpecialPriceRequestStatus,
+  normalizeTaskStatus,
+  normalizeVisitStage,
+  normalizeVisitStatus,
+  normalizeWeeklyPlanStatus,
+} from './domain/status';
+import { getVisibleCustomers } from './services/selectors';
+
+type AppDataSnapshot = {
+  customers: Customer[];
+  tasks: Task[];
+  visits: Visit[];
+  orders: OrderRequest[];
+  plans: WeeklyPlan[];
+  carts: Record<string, CartItem[]>;
+  specialPriceRequests: SpecialPriceRequest[];
+  visitPlans: Plan[];
+  planLines: PlanLine[];
+  userSettings: UserSettings[];
+  suggestions: Suggestion[];
+  vouchers: Voucher[];
+  voucherEligibility: VoucherEligibility[];
+  supPlans: any[];
+  kpis: KPISaleMonth[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asArray<T>(value: unknown, fallback: T[]): T[] {
+  return Array.isArray(value) ? (value as T[]) : fallback;
+}
+
+function asRecord<T extends Record<string, unknown>>(value: unknown, fallback: T): T {
+  return isRecord(value) ? (value as T) : fallback;
+}
 
 // --- Seed Data ---
 
@@ -226,8 +266,8 @@ const VOUCHER_ELIGIBILITY: VoucherEligibility[] = [
 ];
 
 const PLANS: Plan[] = [
-  { id: "pl-PAST", sale_id: "saleA", plan_date: "2026-02-20", district: "Ninh Hoa", province: "KhanhHoa", note: "Tuyến sáng", status: 'Đã duyệt', created_at_server: "2026-02-19 10:00:00" },
-  { id: "pl-TODAY", sale_id: "saleA", plan_date: todayVNDate(), district: "Nha Trang", province: "KhanhHoa", note: "", status: 'Đã duyệt', created_at_server: "2026-03-01 08:00:00" },
+  { id: "pl-PAST", sale_id: "saleA", plan_date: "2026-02-20", district: "Ninh Hoa", province: "KhanhHoa", note: "Tuyến sáng", status: 'Approved', created_at_server: "2026-02-19 10:00:00" },
+  { id: "pl-TODAY", sale_id: "saleA", plan_date: todayVNDate(), district: "Nha Trang", province: "KhanhHoa", note: "", status: 'Approved', created_at_server: "2026-03-01 08:00:00" },
   { id: "pl-FUTURE", sale_id: "saleA", plan_date: "2026-03-05", district: "Cam Ranh", province: "KhanhHoa", note: "", status: 'Chưa duyệt', created_at_server: "2026-03-01 09:00:00" }
 ];
 
@@ -260,6 +300,11 @@ class DataStore {
   ];
   carts: Record<string, CartItem[]> = {}; // key: saleId_customerId
   specialPriceRequests: SpecialPriceRequest[] = [];
+  userSettings: UserSettings[] = [
+    { user_id: 'saleA', language: 'VI' },
+    { user_id: 'saleB', language: 'VI' },
+    { user_id: 'sup1', language: 'VI' },
+  ];
 
   constructor() {
     // Load from localStorage if available, else use seed
@@ -271,15 +316,24 @@ class DataStore {
 
   save() {
     try {
-      localStorage.setItem('app_data', JSON.stringify({
+      const snapshot: AppDataSnapshot = {
         customers: this.customers,
         tasks: this.tasks,
         visits: this.visits,
         orders: this.orders,
         plans: this.plans,
         carts: this.carts,
-        specialPriceRequests: this.specialPriceRequests
-      }));
+        specialPriceRequests: this.specialPriceRequests,
+        visitPlans: this.visitPlans,
+        planLines: this.planLines,
+        userSettings: this.userSettings,
+        suggestions: this.suggestions,
+        vouchers: this.vouchers,
+        voucherEligibility: this.voucherEligibility,
+        supPlans: this.supPlans,
+        kpis: this.kpis,
+      };
+      localStorage.setItem('app_data', JSON.stringify(snapshot));
     } catch (e) {
       console.error("Failed to save data", e);
     }
@@ -289,15 +343,46 @@ class DataStore {
     try {
       const saved = localStorage.getItem('app_data');
       if (saved) {
-        const parsed = JSON.parse(saved);
+        const rawParsed: unknown = JSON.parse(saved);
+        if (!isRecord(rawParsed)) {
+          throw new Error('Invalid app_data shape');
+        }
+        const parsed = rawParsed as Record<string, unknown>;
         // Merge or replace? Let's replace mutable data
-        this.customers = parsed.customers || CUSTOMERS;
-        this.tasks = parsed.tasks || TASKS;
-        this.visits = parsed.visits || VISITS;
-        this.orders = parsed.orders || ORDER_REQUESTS;
-        this.plans = parsed.plans || WEEKLY_PLANS;
-        this.carts = parsed.carts || {};
-        this.specialPriceRequests = parsed.specialPriceRequests || [];
+        this.customers = asArray<Customer>(parsed.customers, CUSTOMERS);
+        this.tasks = asArray<Task>(parsed.tasks, TASKS).map((task: Task) => ({
+          ...task,
+          status: normalizeTaskStatus(task.status),
+        }));
+        this.visits = asArray<Visit>(parsed.visits, VISITS).map((visit: Visit) => ({
+          ...visit,
+          status: normalizeVisitStatus(visit.status),
+          visit_stage: visit.visit_stage ? normalizeVisitStage(visit.visit_stage) : visit.visit_stage,
+        }));
+        this.orders = asArray<OrderRequest>(parsed.orders, ORDER_REQUESTS).map((order: OrderRequest) => ({
+          ...order,
+          status: normalizeOrderStatus(order.status),
+        }));
+        this.plans = asArray<WeeklyPlan>(parsed.plans, WEEKLY_PLANS).map((plan: WeeklyPlan) => ({
+          ...plan,
+          status: normalizeWeeklyPlanStatus(plan.status),
+        }));
+        this.carts = asRecord<Record<string, CartItem[]>>(parsed.carts, {});
+        this.specialPriceRequests = asArray<SpecialPriceRequest>(parsed.specialPriceRequests, []).map((request: SpecialPriceRequest) => ({
+          ...request,
+          status: normalizeSpecialPriceRequestStatus(request.status),
+        }));
+        this.visitPlans = asArray<Plan>(parsed.visitPlans, PLANS).map((plan: Plan) => ({
+          ...plan,
+          status: normalizePlanStatus(plan.status),
+        }));
+        this.planLines = asArray<PlanLine>(parsed.planLines, PLAN_LINES);
+        this.userSettings = asArray<UserSettings>(parsed.userSettings, this.userSettings);
+        this.suggestions = asArray<Suggestion>(parsed.suggestions, SUGGESTIONS);
+        this.vouchers = asArray<Voucher>(parsed.vouchers, VOUCHERS);
+        this.voucherEligibility = asArray<VoucherEligibility>(parsed.voucherEligibility, VOUCHER_ELIGIBILITY);
+        this.supPlans = asArray<any>(parsed.supPlans, this.supPlans);
+        this.kpis = asArray<KPISaleMonth>(parsed.kpis, KPIS);
       }
     } catch (e) {
       console.error("Failed to load data", e);
@@ -307,13 +392,7 @@ class DataStore {
   // --- Accessors ---
 
   getVisibleCustomers(currentUser: User) {
-    if (currentUser.role === 'SALE') {
-      return this.customers.filter(c => c.owner_sale_id === currentUser.id && c.status === 'Active');
-    } else if (currentUser.role === 'SUP') {
-      // For SUP, show all customers for sales managed by Sup (based on province)
-      return this.customers.filter(c => currentUser.provinces.includes(c.province) && c.status === 'Active');
-    }
-    return [];
+    return getVisibleCustomers(this.customers, currentUser);
   }
 
   addCustomer(customer: Customer) {
@@ -330,6 +409,20 @@ class DataStore {
   }
 
   getUsers() { return this.users; }
+
+  getUserSettings(userId: string): UserSettings {
+    return this.userSettings.find(s => s.user_id === userId) || { user_id: userId, language: 'VI' };
+  }
+
+  setUserLanguage(userId: string, lang: Lang) {
+    const existing = this.userSettings.find(s => s.user_id === userId);
+    if (existing) {
+      existing.language = lang;
+    } else {
+      this.userSettings.push({ user_id: userId, language: lang });
+    }
+    this.save();
+  }
 
   getCustomersBySale(saleId: string) {
     return this.customers.filter(c => c.owner_sale_id === saleId && c.status === 'Active');
@@ -443,6 +536,18 @@ class DataStore {
     this.save();
   }
 
+  updateSpecialPriceRequest(reqId: string, status: 'Approved' | 'Rejected') {
+    const idx = this.specialPriceRequests.findIndex(r => r.id === reqId);
+    if (idx >= 0) {
+      this.specialPriceRequests[idx].status = status;
+      this.save();
+    }
+  }
+
+  getSpecialPriceRequests() {
+    return this.specialPriceRequests;
+  }
+
   // --- Sup Accessors ---
 
   getSalesBySup(supId: string) {
@@ -486,10 +591,12 @@ class DataStore {
   addPlan(plan: Plan, lines: PlanLine[]) {
     this.visitPlans.push(plan);
     this.planLines.push(...lines);
+    this.save();
   }
 
   removePlanLine(lineId: string) {
     this.planLines = this.planLines.filter(pl => pl.id !== lineId);
+    this.save();
   }
 
   getSupPlans() {
@@ -499,6 +606,14 @@ class DataStore {
   addSupPlan(plan: any) {
     this.supPlans.push(plan);
     this.save();
+  }
+
+  updateWeeklyPlanStatus(planId: string, status: 'Approved' | 'Rejected') {
+    const idx = this.plans.findIndex(p => p.id === planId);
+    if (idx >= 0) {
+      this.plans[idx].status = status;
+      this.save();
+    }
   }
 }
 

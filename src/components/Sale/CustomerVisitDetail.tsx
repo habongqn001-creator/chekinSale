@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { User, Customer, Visit, Task, Product, CartItem, OrderRequest, OrderRequestLine } from '../../types';
 import { db } from '../../data';
-import { text, normalizeTier, formatCurrency, todayVNDate, distanceMeters, addDays } from '../../utils';
+import { text, normalizeTier, formatCurrency, todayVNDate, distanceMeters, addDays, formatDateVN, formatDateTimeVN } from '../../utils';
+import { useDebouncedValue } from '../../shared/hooks/useDebouncedValue';
+import type { VisitStatusChoice } from '../../types/visit';
+import {
+  completeVisit as completeVisitInDataverse,
+  fetchVisitStatusChoices,
+  startVisit as startVisitInDataverse,
+  updateVisitStatus as updateVisitStatusInDataverse,
+} from '../../services/visitService';
 import {
   ArrowLeft,
   MapPin,
@@ -13,6 +21,7 @@ import {
   Search,
   Tag,
   FileText,
+  MessageCircle,
   ChevronDown,
   ChevronUp,
   History,
@@ -63,6 +72,31 @@ interface Props {
   onBack: () => void;
 }
 
+function toTelHref(phone?: string): string {
+  if (!phone) return '';
+  const cleaned = String(phone).replace(/[^\d+]/g, '');
+  return cleaned ? `tel:${cleaned}` : '';
+}
+
+function toZaloHref(phone?: string): string {
+  if (!phone) return '';
+  const digits = String(phone).replace(/\D/g, '');
+  return digits ? `https://zalo.me/${digits}` : '';
+}
+
+function normalizeLooseText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function isNoMeetStatusLabel(value: string): boolean {
+  const normalized = normalizeLooseText(value);
+  return normalized.includes('chua gap') || normalized.includes('khong gap') || normalized.includes('no meet');
+}
+
 export default function CustomerVisitDetail({ user, customerId, onBack }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('VISIT');
   const [customer, setCustomer] = useState<Customer | undefined>(undefined);
@@ -105,10 +139,11 @@ export default function CustomerVisitDetail({ user, customerId, onBack }: Props)
   };
 
   const isSale = user.role === 'SALE';
+  const dataSaleId = user.role === 'SUP' ? customer.owner_sale_id : user.id;
 
   // Computed info for sticky header
-  const visitsToday = db.getVisitsByCustomer(user.id, customerId).filter(v => v.checkin_time.startsWith(todayVNDate())).length;
-  const openTasks = db.getTasksByCustomer(user.id, customerId).filter(t => t.status === 'Open' || t.status === 'Đang xử lý').length;
+  const visitsToday = db.getVisitsByCustomer(dataSaleId, customerId).filter(v => v.checkin_time.startsWith(todayVNDate())).length;
+  const openTasks = db.getTasksByCustomer(dataSaleId, customerId).filter(t => t.status === 'Open' || t.status === 'Đang xử lý').length;
 
   return (
     <div className="flex flex-col h-[calc(100vh-60px)] bg-gray-100 w-full box-border overflow-hidden"> {/* Subtract bottom nav height approx */}
@@ -150,10 +185,24 @@ export default function CustomerVisitDetail({ user, customerId, onBack }: Props)
               )}
             </div>
 
-            {isHeaderExpanded && (
+            {!isHeaderExpanded && (
               <div className="mt-2 space-y-2 animate-in fade-in duration-200">
                 {customer.phone && (
-                  <p className="text-xs text-gray-600">Phone: {text(customer.phone)}</p>
+                  <p className="text-xs text-gray-600">
+                    Phone:{' '}
+                    <a href={toTelHref(customer.phone)} className="text-blue-600 underline">
+                      {text(customer.phone)}
+                    </a>
+                    <a
+                      href={toZaloHref(customer.phone)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 ml-2 text-sky-600"
+                    >
+                      <MessageCircle size={12} />
+                      Zalo
+                    </a>
+                  </p>
                 )}
 
                 <div className="flex justify-between items-end">
@@ -174,8 +223,11 @@ export default function CustomerVisitDetail({ user, customerId, onBack }: Props)
                     Open tasks: <b>{text(openTasks)}</b>
                   </span>
                 </div>
+              </div>
+            )}
 
-                {/* Thông tin chi tiết Card */}
+            {isHeaderExpanded && (
+              <div className="mt-2 space-y-2 animate-in fade-in duration-200">
                 <div className="mt-4 bg-gray-50 p-3 rounded-xl border border-gray-200">
                   <div className="flex justify-between items-center mb-3">
                     <h3 className="font-bold text-gray-800 text-sm">Thông tin chi tiết</h3>
@@ -229,7 +281,26 @@ export default function CustomerVisitDetail({ user, customerId, onBack }: Props)
                         </div>
                         <div>
                           <p className="text-[10px] font-bold text-gray-400 uppercase mb-0.5">Số điện thoại</p>
-                          <p className="text-xs text-gray-800">{text(customer.phone)}</p>
+                          <p className="text-xs text-gray-800">
+                            {customer.phone ? (
+                              <span className="inline-flex items-center gap-2">
+                                <a href={toTelHref(customer.phone)} className="text-blue-600 underline">
+                                  {text(customer.phone)}
+                                </a>
+                                <a
+                                  href={toZaloHref(customer.phone)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-sky-600"
+                                >
+                                  <MessageCircle size={12} />
+                                  Zalo
+                                </a>
+                              </span>
+                            ) : (
+                              text(customer.phone)
+                            )}
+                          </p>
                         </div>
                         <div>
                           <p className="text-[10px] font-bold text-gray-400 uppercase mb-0.5">Địa chỉ</p>
@@ -318,14 +389,14 @@ export default function CustomerVisitDetail({ user, customerId, onBack }: Props)
       {/* 3) Scrollable Content Area */}
       <div className="flex-1 overflow-y-auto bg-gray-100 flex flex-col relative w-full box-border">
         <div className="flex-1 bg-white p-3 pb-[76px] w-full box-border">
-          {activeTab === 'VISIT' && <VisitTab user={user} customer={customer} onUpdate={refresh} />}
-          {activeTab === 'TASK' && <TaskTab user={user} customer={customer} onUpdate={refresh} />}
-          {activeTab === 'PRODUCT' && <ProductTab user={user} customer={customer} />}
-          {activeTab === 'ORDER' && <OrderTab user={user} customer={customer} />}
-          {activeTab === 'HISTORY' && <HistoryTab user={user} customer={customer} />}
-          {activeTab === 'PURCHASES' && <PurchasesTab user={user} customer={customer} />}
+          {activeTab === 'VISIT' && <VisitTab user={user} customer={customer} dataSaleId={dataSaleId} onUpdate={refresh} />}
+          {activeTab === 'TASK' && <TaskTab user={user} customer={customer} dataSaleId={dataSaleId} onUpdate={refresh} />}
+          {activeTab === 'PRODUCT' && <ProductTab user={user} customer={customer} dataSaleId={dataSaleId} />}
+          {activeTab === 'ORDER' && <OrderTab user={user} customer={customer} dataSaleId={dataSaleId} />}
+          {activeTab === 'HISTORY' && <HistoryTab user={user} customer={customer} dataSaleId={dataSaleId} />}
+          {activeTab === 'PURCHASES' && <PurchasesTab user={user} customer={customer} dataSaleId={dataSaleId} />}
           {activeTab === 'REWARDS' && <RewardsTab user={user} customer={customer} />}
-          {activeTab === 'SUGGEST' && <SuggestTab user={user} customer={customer} />}
+          {activeTab === 'SUGGEST' && <SuggestTab user={user} customer={customer} dataSaleId={dataSaleId} />}
           {activeTab === 'PROMOTION' && <PromotionTab user={user} customer={customer} />}
           {activeTab === 'DEBT' && <DebtTab user={user} customer={customer} />}
         </div>
@@ -336,17 +407,37 @@ export default function CustomerVisitDetail({ user, customerId, onBack }: Props)
 
 // --- TAB A: VISIT ---
 
-function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer, onUpdate: () => void }) {
+function VisitTab({ user, customer, dataSaleId, onUpdate }: { user: User, customer: Customer, dataSaleId: string, onUpdate: () => void }) {
   // Find active visit for today
-  const todayVisits = db.getVisitsByCustomer(user.id, customer.id).filter(v => v.checkin_time.startsWith(todayVNDate()));
+  const todayVisits = db.getVisitsByCustomer(dataSaleId, customer.id).filter(v => v.checkin_time.startsWith(todayVNDate()));
   // Assume last one is current
   const currentVisit = todayVisits.length > 0 ? todayVisits[todayVisits.length - 1] : null;
 
   const [visit, setVisit] = useState<Visit | null>(currentVisit);
   const [mockMode, setMockMode] = useState<'INSIDE' | 'OUTSIDE'>('INSIDE');
   const [currentDist, setCurrentDist] = useState(0);
+  const [deviceLoc, setDeviceLoc] = useState<{ lat: number; lng: number; acc: number } | null>(null);
+  const [geoSource, setGeoSource] = useState<'device' | 'mock'>('mock');
+  const [geoError, setGeoError] = useState('');
   const [photoModalOpen, setPhotoModalOpen] = useState<'CHECKIN' | 'CHECKOUT' | null>(null);
   const [statusDetail, setStatusDetail] = useState<string>(visit?.visit_status_detail || '');
+  const [selectedStatusValue, setSelectedStatusValue] = useState<number | null>(null);
+  const [statusChoices, setStatusChoices] = useState<VisitStatusChoice[]>([]);
+  const [statusChoicesError, setStatusChoicesError] = useState('');
+  const [isLoadingStatusChoices, setIsLoadingStatusChoices] = useState(false);
+  const [isSubmittingVisit, setIsSubmittingVisit] = useState(false);
+
+  const fallbackStatusChoices: VisitStatusChoice[] = Array.from(
+    new Set(
+      db.getVisitsBySale(dataSaleId)
+        .map((item) => String(item.visit_status_detail || '').trim())
+        .filter(Boolean),
+    ),
+  ).map((label, index) => ({
+    value: -1 - index,
+    label,
+  }));
+  const availableStatusChoices = statusChoices.length > 0 ? statusChoices : fallbackStatusChoices;
 
   // Mock customer location (fixed for demo)
   const customerLoc = { lat: 10.762622, lng: 106.660172 }; // Example HCMC
@@ -362,14 +453,64 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
     }
   };
 
-  // Update distance live
+  // Update distance from real device location, fallback to mock if unavailable.
   useEffect(() => {
-    const interval = setInterval(() => {
-      const loc = getMockLocation();
-      const d = distanceMeters(loc.lat, loc.lng, customerLoc.lat, customerLoc.lng);
-      setCurrentDist(Math.round(d));
-    }, 1000);
-    return () => clearInterval(interval);
+    let watchId: number | null = null;
+    let mockInterval: ReturnType<typeof setInterval> | null = null;
+    let alive = true;
+
+    const applyLocation = (loc: { lat: number; lng: number; acc: number }, source: 'device' | 'mock') => {
+      if (!alive) return;
+      setDeviceLoc(loc);
+      setGeoSource(source);
+      const d = Math.round(distanceMeters(loc.lat, loc.lng, customerLoc.lat, customerLoc.lng));
+      // Smooth distance updates to reduce UI jitter on low-accuracy GPS.
+      setCurrentDist((prev) => (prev > 0 ? Math.round(prev * 0.65 + d * 0.35) : d));
+    };
+
+    const startMock = () => {
+      if (mockInterval) return;
+      mockInterval = setInterval(() => {
+        const loc = getMockLocation();
+        applyLocation(loc, 'mock');
+      }, 1000);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          setGeoError('');
+          applyLocation(
+            {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              acc: pos.coords.accuracy || 0,
+            },
+            'device'
+          );
+        },
+        (err) => {
+          setGeoError(err.message || 'Không thể lấy vị trí thiết bị.');
+          startMock();
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 2000,
+          timeout: 8000,
+        }
+      );
+    } else {
+      setGeoError('Thiết bị không hỗ trợ GPS.');
+      startMock();
+    }
+
+    return () => {
+      alive = false;
+      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+      if (mockInterval) clearInterval(mockInterval);
+    };
   }, [mockMode]);
 
   // Init visit if new
@@ -387,9 +528,48 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
     }
   }, []);
 
+  useEffect(() => {
+    let mounted = true;
+    const loadStatusChoices = async () => {
+      setIsLoadingStatusChoices(true);
+      setStatusChoicesError('');
+      try {
+        const choices = await fetchVisitStatusChoices();
+        if (!mounted) return;
+        setStatusChoices(choices);
+      } catch (error) {
+        if (!mounted) return;
+        const message = error instanceof Error ? error.message : 'Không thể tải trạng thái từ Dataverse.';
+        setStatusChoicesError(message);
+        setStatusChoices([]);
+      } finally {
+        if (mounted) {
+          setIsLoadingStatusChoices(false);
+        }
+      }
+    };
+
+    loadStatusChoices();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   if (!visit) return <div>Loading...</div>;
 
   const isCompleted = visit.visit_stage === 'COMPLETED';
+  const hasValidGps = Boolean(deviceLoc) && geoSource === 'device';
+  const canCheckIn = Boolean(visit.checkin_photo_url) && hasValidGps && currentDist <= 20 && !isSubmittingVisit;
+  const elapsedMinutes = visit.checkin_time
+    ? Math.max(0, (Date.now() - new Date(visit.checkin_time).getTime()) / 60000)
+    : 0;
+  const canCheckOutByTime = elapsedMinutes >= 15;
+  const canCheckOut =
+    Boolean(visit.checkout_photo_url) &&
+    hasValidGps &&
+    currentDist <= 20 &&
+    canCheckOutByTime &&
+    !isSubmittingVisit;
 
   // --- ACTIONS ---
 
@@ -410,83 +590,131 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
     }
   };
 
-  const handleCheckIn = () => {
+  const handleCheckIn = async () => {
     if (!visit) return;
+    if (!hasValidGps) return;
     if (currentDist > 20) return;
     if (!visit.checkin_photo_url) return;
+    if (!deviceLoc) return;
 
-    const loc = getMockLocation();
-    const updated: Visit = {
-      ...visit,
-      checkin_time: new Date().toISOString(),
-      checkin_lat: loc.lat,
-      checkin_lng: loc.lng,
-      checkin_distance_m: currentDist,
-      checkin_accuracy_m: loc.acc,
-      status: 'InProgress',
-      visit_stage: 'CHECKED_IN'
-    };
+    setIsSubmittingVisit(true);
+    try {
+      const loc = deviceLoc;
+      const createdVisit = await startVisitInDataverse({
+        checkinPhoto: visit.checkin_photo_url,
+        checkinCoordinates: { lat: loc.lat, lng: loc.lng },
+      });
+      const updated: Visit = {
+        ...visit,
+        dataverse_visit_id: createdVisit.visitId || visit.dataverse_visit_id,
+        checkin_time: new Date().toISOString(),
+        checkin_lat: loc.lat,
+        checkin_lng: loc.lng,
+        checkin_distance_m: currentDist,
+        checkin_accuracy_m: loc.acc,
+        status: 'InProgress',
+        visit_stage: 'CHECKED_IN'
+      };
 
-    if (db.getVisitsByCustomer(user.id, customer.id).find(v => v.id === visit.id)) {
-      db.updateVisit(updated);
-    } else {
-      db.addVisit(updated);
+      if (db.getVisitsByCustomer(dataSaleId, customer.id).find(v => v.id === visit.id)) {
+        db.updateVisit(updated);
+      } else {
+        db.addVisit(updated);
+      }
+      setVisit(updated);
+      onUpdate();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể check-in lên Dataverse.';
+      alert(message);
+    } finally {
+      setIsSubmittingVisit(false);
     }
-    setVisit(updated);
-    onUpdate();
   };
 
-  const handleSelectStatus = (val: string) => {
+  const handleSelectStatus = (choice: VisitStatusChoice) => {
     if (!visit) return;
-    setStatusDetail(val);
+    setStatusDetail(choice.label);
+    setSelectedStatusValue(choice.value);
   };
 
-  const confirmStatus = () => {
+  const confirmStatus = async () => {
     if (!visit || !statusDetail) return;
-    const updated: Visit = {
-      ...visit,
-      visit_status_detail: statusDetail,
-      visit_stage: 'STATUS_SELECTED'
-    };
-    setVisit(updated);
-    db.updateVisit(updated);
-  }
+    if (visit.dataverse_visit_id && (selectedStatusValue === null || selectedStatusValue < 0)) {
+      alert('Không xác định được giá trị trạng thái từ Dataverse.');
+      return;
+    }
 
-  const handleCheckOut = () => {
+    setIsSubmittingVisit(true);
+    try {
+      if (visit.dataverse_visit_id && selectedStatusValue !== null) {
+        await updateVisitStatusInDataverse({
+          visitId: visit.dataverse_visit_id,
+          statusValue: selectedStatusValue,
+        });
+      }
+      const updated: Visit = {
+        ...visit,
+        visit_status_detail: statusDetail,
+        visit_stage: 'STATUS_SELECTED'
+      };
+      setVisit(updated);
+      db.updateVisit(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể cập nhật trạng thái lên Dataverse.';
+      alert(message);
+    } finally {
+      setIsSubmittingVisit(false);
+    }
+  };
+
+  const handleCheckOut = async () => {
     if (!visit) return;
+    if (!hasValidGps) return;
     if (currentDist > 20) return;
     if (!visit.checkout_photo_url) return;
     if (!statusDetail) return;
+    if (!deviceLoc) return;
 
-    const checkinTime = new Date(visit.checkin_time).getTime();
-    const now = new Date();
-    const durationMin = (now.getTime() - checkinTime) / 60000;
-
-    const isNoMeet = statusDetail === 'Chưa Gặp Được';
-
-    if (!isNoMeet && durationMin < 15) {
+    if (!canCheckOutByTime) {
       alert("Timeline tối thiểu 15 phút. Hãy chờ đủ hoặc dùng +15’ demo.");
       return;
     }
 
-    const loc = getMockLocation();
+    setIsSubmittingVisit(true);
+    try {
+      const loc = deviceLoc;
+      if (visit.dataverse_visit_id) {
+        await completeVisitInDataverse({
+          visitId: visit.dataverse_visit_id,
+          checkoutPhoto: visit.checkout_photo_url,
+          checkoutCoordinates: { lat: loc.lat, lng: loc.lng },
+        });
+      }
 
-    const updated: Visit = {
-      ...visit,
-      checkout_time: now.toISOString(),
-      checkout_lat: loc.lat,
-      checkout_lng: loc.lng,
-      checkout_distance_m: currentDist,
-      checkout_accuracy_m: loc.acc,
-      status: isNoMeet ? 'NoMeet' : 'Completed',
-      visit_stage: 'COMPLETED',
-      meet_result: isNoMeet ? 'NoMeet' : 'Meet',
-      visit_status_detail: statusDetail
-    };
+      const now = new Date();
+      const isNoMeet = isNoMeetStatusLabel(statusDetail);
+      const updated: Visit = {
+        ...visit,
+        checkout_time: now.toISOString(),
+        checkout_lat: loc.lat,
+        checkout_lng: loc.lng,
+        checkout_distance_m: currentDist,
+        checkout_accuracy_m: loc.acc,
+        status: isNoMeet ? 'NoMeet' : 'Completed',
+        visit_stage: 'COMPLETED',
+        meet_result: isNoMeet ? 'NoMeet' : 'Meet',
+        visit_status_detail: statusDetail
+      };
 
-    db.updateVisit(updated);
-    setVisit(updated);
-    onUpdate();
+      db.updateVisit(updated);
+      setVisit(updated);
+      onUpdate();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể check-out lên Dataverse.';
+      alert(message);
+    } finally {
+      setIsSubmittingVisit(false);
+    }
   };
 
   const demoAdd15Min = () => {
@@ -510,18 +738,28 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
     <div className="space-y-6 pb-20">
       {/* TOP: Proof & Distance */}
       <div className="bg-white p-3 rounded-xl shadow-sm border border-gray-200 flex justify-between items-center sticky top-0 z-10">
-        <div className="flex items-center gap-2">
-          <div className={`w-3 h-3 rounded-full ${currentDist <= 20 ? 'bg-green-500' : 'bg-red-500'}`} />
-          <span className="font-bold text-gray-800 text-sm">Dist: {text(currentDist)}m</span>
-          <span className="text-xs text-gray-400">/ 20m</span>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <div className={`w-3 h-3 rounded-full ${currentDist <= 20 ? 'bg-green-500' : 'bg-red-500'}`} />
+            <span className="font-bold text-gray-800 text-sm">Dist: {text(currentDist)}m</span>
+            <span className="text-xs text-gray-400">/ 20m</span>
+          </div>
+          <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+            {deviceLoc
+              ? `Lat: ${deviceLoc.lat.toFixed(6)} | Lng: ${deviceLoc.lng.toFixed(6)}${deviceLoc.acc ? ` (±${Math.round(deviceLoc.acc)}m)` : ''}`
+              : 'Đang lấy tọa độ thiết bị...'}
+          </p>
+          {geoError && <p className="text-[10px] text-amber-600 mt-0.5 truncate">{geoError}</p>}
         </div>
         <div className="flex gap-1">
-          <button
-            onClick={() => setMockMode(m => m === 'INSIDE' ? 'OUTSIDE' : 'INSIDE')}
-            className="text-[10px] px-2 py-1 bg-gray-100 rounded border border-gray-300"
-          >
-            {mockMode}
-          </button>
+          {geoSource === 'mock' && (
+            <button
+              onClick={() => setMockMode(m => m === 'INSIDE' ? 'OUTSIDE' : 'INSIDE')}
+              className="text-[10px] px-2 py-1 bg-gray-100 rounded border border-gray-300"
+            >
+              {mockMode}
+            </button>
+          )}
           <span className="text-[10px] px-2 py-1 bg-gray-50 rounded border border-gray-200 font-bold">
             {visit.visit_stage}
           </span>
@@ -535,8 +773,8 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
           <div className="text-left mt-4 space-y-2 text-sm text-gray-700">
             <p><b>Status:</b> {text(visit.visit_status_detail)}</p>
             <p><b>Duration:</b> {text(duration)} mins</p>
-            <p><b>Check-in:</b> {new Date(visit.checkin_time).toLocaleTimeString()}</p>
-            <p><b>Check-out:</b> {visit.checkout_time ? new Date(visit.checkout_time).toLocaleTimeString() : ''}</p>
+            <p><b>Check-in:</b> {formatDateTimeVN(visit.checkin_time)}</p>
+            <p><b>Check-out:</b> {visit.checkout_time ? formatDateTimeVN(visit.checkout_time) : ''}</p>
             <div className="flex gap-2 mt-2">
               {visit.checkin_photo_url && <a href={visit.checkin_photo_url} target="_blank" className="text-blue-600 underline text-xs">Check-in Photo</a>}
               {visit.checkout_photo_url && <a href={visit.checkout_photo_url} target="_blank" className="text-blue-600 underline text-xs">Check-out Photo</a>}
@@ -565,16 +803,17 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
 
                 <button
                   onClick={handleCheckIn}
-                  disabled={!visit.checkin_photo_url || currentDist > 20}
-                  className={`w-full py-3 rounded-lg font-bold text-white shadow transition-colors ${!visit.checkin_photo_url || currentDist > 20 ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
+                  disabled={!canCheckIn}
+                  className={`w-full py-3 rounded-lg font-bold text-white shadow transition-colors ${!canCheckIn ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
                     }`}
                 >
                   Check-in
                 </button>
 
-                {(!visit.checkin_photo_url || currentDist > 20) && (
+                {!canCheckIn && (
                   <p className="text-xs text-red-500 text-center">
                     {!visit.checkin_photo_url ? 'Cần chụp ảnh trước. ' : ''}
+                    {!hasValidGps ? 'Cần GPS thiết bị để check-in. ' : ''}
                     {currentDist > 20 ? 'Bạn đang ngoài bán kính 20m.' : ''}
                   </p>
                 )}
@@ -589,38 +828,48 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
                 Bước 2: Chọn trạng thái
               </h3>
 
+              {isLoadingStatusChoices && (
+                <p className="text-xs text-gray-500 mb-3">Đang tải trạng thái từ Dataverse...</p>
+              )}
+              {!isLoadingStatusChoices && statusChoicesError && (
+                <p className="text-xs text-amber-600 mb-3">{text(statusChoicesError)}</p>
+              )}
+              {!isLoadingStatusChoices && availableStatusChoices.length === 0 && (
+                <p className="text-xs text-red-500 mb-3">Không có trạng thái khả dụng.</p>
+              )}
+
               <div className="space-y-2 mb-4">
-                {['Đã Gặp và chào hàng', 'Chưa Gặp Được', 'Đã Gặp và chưa chào được hàng'].map(opt => (
-                  <label key={opt} className="flex items-center gap-3 p-3 border border-gray-100 rounded-lg cursor-pointer hover:bg-gray-50">
+                {availableStatusChoices.map((choice) => (
+                  <label key={choice.value} className="flex items-center gap-3 p-3 border border-gray-100 rounded-lg cursor-pointer hover:bg-gray-50">
                     <input
                       type="radio"
                       name="status"
-                      value={opt}
-                      checked={statusDetail === opt}
-                      onChange={(e) => handleSelectStatus(e.target.value)}
+                      value={String(choice.value)}
+                      checked={selectedStatusValue === choice.value}
+                      onChange={() => handleSelectStatus(choice)}
                       className="w-4 h-4 text-blue-600"
                     />
-                    <span className="text-sm text-gray-700">{text(opt)}</span>
+                    <span className="text-sm text-gray-700">{text(choice.label)}</span>
                   </label>
                 ))}
               </div>
 
               <button
                 onClick={confirmStatus}
-                disabled={!statusDetail}
-                className={`w-full py-3 rounded-lg font-bold text-white shadow transition-colors ${!statusDetail ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
+                disabled={!statusDetail || isSubmittingVisit}
+                className={`w-full py-3 rounded-lg font-bold text-white shadow transition-colors ${!statusDetail || isSubmittingVisit ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
                   }`}
               >
                 Xác nhận trạng thái
               </button>
 
               <div className="mt-2 text-xs text-gray-500 text-center">
-                {statusDetail === 'Chưa Gặp Được' ? 'Có thể Check-out ngay' : 'Cần đủ 15 phút để Check-out'}
+                {canCheckOutByTime ? 'Đủ điều kiện thời gian để Check-out' : 'Cần đủ 15 phút để Check-out'}
               </div>
 
               <div className="mt-4 pt-4 border-t border-gray-100">
                 <p className="text-xs text-green-600">
-                  ✅ Đã Check-in lúc: {new Date(visit.checkin_time).toLocaleTimeString()}
+                  ✅ Đã Check-in lúc: {formatDateTimeVN(visit.checkin_time)}
                 </p>
                 <div className="flex items-center justify-between mt-2">
                   <span className="text-xs text-gray-500">Duration: {text(duration)} mins</span>
@@ -648,17 +897,19 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
 
                 <button
                   onClick={handleCheckOut}
-                  disabled={!visit.checkout_photo_url || currentDist > 20}
-                  className={`w-full py-3 rounded-lg font-bold text-white shadow transition-colors ${!visit.checkout_photo_url || currentDist > 20 ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'
+                  disabled={!canCheckOut}
+                  className={`w-full py-3 rounded-lg font-bold text-white shadow transition-colors ${!canCheckOut ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'
                     }`}
                 >
                   Check-out
                 </button>
 
-                {(!visit.checkout_photo_url || currentDist > 20) && (
+                {!canCheckOut && (
                   <div className="text-xs text-red-500 text-center space-y-1">
                     {!visit.checkout_photo_url && <p>Cần chụp ảnh trước.</p>}
+                    {!hasValidGps && <p>Cần GPS thiết bị để check-out.</p>}
                     {currentDist > 20 && <p>Bạn đang ngoài bán kính 20m.</p>}
+                    {!canCheckOutByTime && <p>Cần đủ 15 phút từ lúc check-in.</p>}
                   </div>
                 )}
 
@@ -704,7 +955,7 @@ function VisitTab({ user, customer, onUpdate }: { user: User, customer: Customer
 
 // --- TAB B: TASK ---
 
-function TaskTab({ user, customer, onUpdate }: { user: User, customer: Customer, onUpdate: () => void }) {
+function TaskTab({ user, customer, dataSaleId, onUpdate }: { user: User, customer: Customer, dataSaleId: string, onUpdate: () => void }) {
   const isSale = user.role === 'SALE';
   const today = todayVNDate();
   const plus3Days = addDays(today, 3);
@@ -713,7 +964,7 @@ function TaskTab({ user, customer, onUpdate }: { user: User, customer: Customer,
   // Note: Seed data uses 'Open', let's map 'Open' to 'Đang xử lý' logic or just use 'Open'
   // Requirement says status == "Đang xử lý". Let's assume 'Open' in seed is 'Đang xử lý'.
 
-  const tasks = db.getTasksByCustomer(user.id, customer.id).filter(t => {
+  const tasks = db.getTasksByCustomer(dataSaleId, customer.id).filter(t => {
     const isProcessing = t.status === 'Open' || t.status === 'Đang xử lý';
     const isDueSoon = t.due_date <= plus3Days;
     return isProcessing && isDueSoon;
@@ -973,18 +1224,21 @@ function TaskTab({ user, customer, onUpdate }: { user: User, customer: Customer,
 
 // --- TAB C: PRODUCT ---
 
-function ProductTab({ user, customer }: { user: User, customer: Customer }) {
+function ProductTab({ user, customer, dataSaleId }: { user: User, customer: Customer, dataSaleId: string }) {
+  const canAddProduct = user.role === 'SALE' || user.role === 'SUP';
   const products = db.getProducts();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [selectedUoms, setSelectedUoms] = useState<Record<string, string>>({}); // productId -> uomCode
 
   const filtered = products.filter(p =>
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    (p.spec && p.spec.toLowerCase().includes(search.toLowerCase()))
+    p.name.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
+    (p.spec && p.spec.toLowerCase().includes(debouncedSearch.toLowerCase()))
   );
 
   const handleAdd = (p: Product) => {
+    if (!canAddProduct) return;
     const qty = quantities[p.id] || 1;
     const uomCode = selectedUoms[p.id] || (p.uoms && p.uoms.length > 0 ? p.uoms[0].uom_code : 'UNIT');
     const uom = p.uoms?.find(u => u.uom_code === uomCode);
@@ -998,7 +1252,7 @@ function ProductTab({ user, customer }: { user: User, customer: Customer }) {
     const isBackorder = stockQty < qty;
 
     // Get current cart
-    const cart = db.getCart(user.id, customer.id);
+    const cart = db.getCart(dataSaleId, customer.id);
 
     // Check if exists (same product AND same UOM)
     const existingIdx = cart.findIndex(item => item.product_id === p.id && item.uom_code === uomCode);
@@ -1029,21 +1283,9 @@ function ProductTab({ user, customer }: { user: User, customer: Customer }) {
       });
     }
 
-    db.updateCart(user.id, customer.id, cart);
+    db.updateCart(dataSaleId, customer.id, cart);
     alert(`Added ${qty} ${uomName} x ${p.name} to Draft Order`);
     setQuantities(prev => ({ ...prev, [p.id]: 1 }));
-  };
-
-  const handleRequestPrice = (p: Product) => {
-    db.addSpecialPriceRequest({
-      id: `spr_${Date.now()}`,
-      sale_id: user.id,
-      customer_id: customer.id,
-      product_id: p.id,
-      status: 'Pending',
-      requested_time: new Date().toISOString()
-    });
-    alert("Đã gửi xin giá");
   };
 
   return (
@@ -1100,9 +1342,6 @@ function ProductTab({ user, customer }: { user: User, customer: Customer }) {
                     </span>
                   </div>
                 </div>
-                {p.need_approval_price && (
-                  <span className="text-[10px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded">Approval Req</span>
-                )}
               </div>
 
               <div className="flex items-center gap-2 mt-3">
@@ -1113,22 +1352,14 @@ function ProductTab({ user, customer }: { user: User, customer: Customer }) {
                   onChange={(e) => setQuantities({ ...quantities, [p.id]: parseInt(e.target.value) || 1 })}
                   className="w-16 p-1.5 border border-gray-200 rounded text-center text-sm"
                 />
-                {p.need_approval_price ? (
-                  <button
-                    onClick={() => handleRequestPrice(p)}
-                    className="flex-1 py-1.5 bg-orange-50 text-orange-600 border border-orange-200 rounded text-xs font-bold"
-                  >
-                    Xin Giá
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => handleAdd(p)}
-                    className="flex-1 py-1.5 bg-blue-600 text-white rounded text-xs font-bold hover:bg-blue-700 flex items-center justify-center gap-1"
-                  >
-                    <ShoppingCart size={14} />
-                    {stockStatus === 'Out' ? 'Đặt trước' : 'Thêm'}
-                  </button>
-                )}
+                <button
+                  onClick={() => handleAdd(p)}
+                  disabled={!canAddProduct}
+                  className={`flex-1 py-1.5 rounded text-xs font-bold flex items-center justify-center gap-1 ${canAddProduct ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-200 text-gray-400'}`}
+                >
+                  <ShoppingCart size={14} />
+                  {stockStatus === 'Out' ? 'Đặt trước' : 'Thêm'}
+                </button>
               </div>
             </div>
           );
@@ -1140,15 +1371,16 @@ function ProductTab({ user, customer }: { user: User, customer: Customer }) {
 
 // --- TAB D: ORDER ---
 
-function OrderTab({ user, customer }: { user: User, customer: Customer }) {
-  const [cart, setCart] = useState<CartItem[]>(db.getCart(user.id, customer.id));
+function OrderTab({ user, customer, dataSaleId }: { user: User, customer: Customer, dataSaleId: string }) {
+  const isSale = user.role === 'SALE';
+  const [cart, setCart] = useState<CartItem[]>(db.getCart(dataSaleId, customer.id));
   const [submittedOrders, setSubmittedOrders] = useState<OrderRequest[]>([]);
   const products = db.getProducts();
 
   const refresh = () => {
-    setCart(db.getCart(user.id, customer.id));
+    setCart(db.getCart(dataSaleId, customer.id));
     // Get latest 3 submitted orders for this customer
-    const allOrders = db.getOrdersByCustomer(user.id, customer.id)
+    const allOrders = db.getOrdersByCustomer(dataSaleId, customer.id)
       .sort((a, b) => new Date(b.requested_time).getTime() - new Date(a.requested_time).getTime())
       .slice(0, 3);
     setSubmittedOrders(allOrders);
@@ -1159,9 +1391,10 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
     refresh();
     const interval = setInterval(refresh, 1000);
     return () => clearInterval(interval);
-  }, [user.id, customer.id]);
+  }, [dataSaleId, customer.id]);
 
   const updateQty = (productId: string, uomCode: string, delta: number) => {
+    if (!isSale) return;
     const newCart = [...cart];
     const idx = newCart.findIndex(c => c.product_id === productId && c.uom_code === uomCode);
     if (idx >= 0) {
@@ -1175,19 +1408,20 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
         const stockQty = db.getStockQty(warehouseId, productId, uomCode);
         newCart[idx].backorder_flag = newCart[idx].qty > stockQty;
       }
-      db.updateCart(user.id, customer.id, newCart);
+      db.updateCart(dataSaleId, customer.id, newCart);
       setCart(newCart);
     }
   };
 
   const handleSubmitOrder = () => {
+    if (!isSale) return;
     if (cart.length === 0) return;
 
     const totalAmount = cart.reduce((sum, item) => sum + item.line_amount_snapshot, 0);
 
     const newOrder: OrderRequest = {
       id: `ord_${Date.now()}`,
-      sale_id: user.id,
+      sale_id: dataSaleId,
       customer_id: customer.id,
       status: 'Created',
       total_amount: totalAmount,
@@ -1205,7 +1439,7 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
     };
 
     db.addOrder(newOrder);
-    db.clearCart(user.id, customer.id);
+    db.clearCart(dataSaleId, customer.id);
     setCart([]);
     alert("Đã gửi yêu cầu lên đơn thành công!");
     refresh();
@@ -1247,6 +1481,7 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
                     <div className="flex items-center gap-2 bg-gray-50 rounded p-0.5">
                       <button
                         onClick={() => updateQty(item.product_id, item.uom_code, -1)}
+                        disabled={!isSale}
                         className="w-6 h-6 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 font-bold"
                       >
                         -
@@ -1254,6 +1489,7 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
                       <span className="text-sm font-bold w-6 text-center">{item.qty}</span>
                       <button
                         onClick={() => updateQty(item.product_id, item.uom_code, 1)}
+                        disabled={!isSale}
                         className="w-6 h-6 flex items-center justify-center bg-white rounded shadow-sm text-blue-600 font-bold"
                       >
                         +
@@ -1274,7 +1510,8 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
 
             <button
               onClick={handleSubmitOrder}
-              className="w-full py-3 bg-blue-600 text-white font-bold rounded-lg shadow hover:bg-blue-700 mt-2"
+              disabled={!isSale}
+              className={`w-full py-3 font-bold rounded-lg shadow mt-2 ${isSale ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-200 text-gray-400'}`}
             >
               Gửi yêu cầu lên đơn
             </button>
@@ -1292,7 +1529,7 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
               <div className="flex justify-between items-start mb-2">
                 <div>
                   <p className="font-bold text-gray-800 text-sm">#{o.id.slice(-6)}</p>
-                  <p className="text-xs text-gray-500">{new Date(o.requested_time).toLocaleString()}</p>
+                  <p className="text-xs text-gray-500">{formatDateTimeVN(o.requested_time)}</p>
                 </div>
                 <span className={`text-[10px] px-2 py-1 rounded-full font-bold ${o.status === 'Approved' ? 'bg-green-100 text-green-700' :
                   o.status === 'Rejected' ? 'bg-red-100 text-red-700' :
@@ -1315,8 +1552,8 @@ function OrderTab({ user, customer }: { user: User, customer: Customer }) {
 
 // --- TAB E: HISTORY ---
 
-function HistoryTab({ user, customer }: { user: User, customer: Customer }) {
-  const visits = db.getVisitsByCustomer(user.id, customer.id)
+function HistoryTab({ user, customer, dataSaleId }: { user: User, customer: Customer, dataSaleId: string }) {
+  const visits = db.getVisitsByCustomer(dataSaleId, customer.id)
     .sort((a, b) => new Date(b.checkin_time).getTime() - new Date(a.checkin_time).getTime());
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -1336,7 +1573,7 @@ function HistoryTab({ user, customer }: { user: User, customer: Customer }) {
                 className="p-3 flex justify-between items-center cursor-pointer hover:bg-gray-50"
               >
                 <div>
-                  <p className="text-sm font-bold text-gray-800">{new Date(v.checkin_time).toLocaleDateString()} {new Date(v.checkin_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                  <p className="text-sm font-bold text-gray-800">{formatDateTimeVN(v.checkin_time)}</p>
                   <p className="text-xs text-gray-500 mt-1">{text(v.visit_status_detail || v.status)}</p>
                 </div>
                 <div className="text-right">
@@ -1385,8 +1622,8 @@ function HistoryTab({ user, customer }: { user: User, customer: Customer }) {
 
 // --- TAB F: PURCHASES ---
 
-function PurchasesTab({ user, customer }: { user: User, customer: Customer }) {
-  const orders = db.getOrdersByCustomer(user.id, customer.id)
+function PurchasesTab({ user, customer, dataSaleId }: { user: User, customer: Customer, dataSaleId: string }) {
+  const orders = db.getOrdersByCustomer(dataSaleId, customer.id)
     .filter(o => ['Created', 'Pending', 'Rejected'].includes(o.status))
     .sort((a, b) => new Date(b.requested_time).getTime() - new Date(a.requested_time).getTime());
 
@@ -1409,7 +1646,7 @@ function PurchasesTab({ user, customer }: { user: User, customer: Customer }) {
               >
                 <div>
                   <p className="text-sm font-bold text-gray-800">{o.id}</p>
-                  <p className="text-xs text-gray-500 mt-1">{new Date(o.requested_time).toLocaleDateString()}</p>
+                  <p className="text-xs text-gray-500 mt-1">{formatDateVN(o.requested_time)}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-sm font-bold text-blue-600">{formatCurrency(o.total_amount)}</p>
@@ -1489,53 +1726,149 @@ function RewardsTab({ user, customer }: { user: User, customer: Customer }) {
 
 // --- TAB H: SUGGEST ---
 
-function SuggestTab({ user, customer }: { user: User, customer: Customer }) {
+function SuggestTab({ user, customer, dataSaleId }: { user: User, customer: Customer, dataSaleId: string }) {
   const isSale = user.role === 'SALE';
+  const products = db.getProducts();
+  const suggestions = db.getSuggestionsByCustomer(customer.id);
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [selectedUoms, setSelectedUoms] = useState<Record<string, string>>({});
 
-  const handleAdd = () => {
+  const notReorderSuggestions = suggestions.filter((s) => s.suggest_bucket === 'NOT_REORDER_3M').slice(0, 10);
+  const recommendedSuggestions = suggestions.filter((s) => s.suggest_bucket === 'RECOMMENDED').slice(0, 10);
+
+  const handleAdd = (p: Product) => {
     if (!isSale) return;
-    alert("Added to draft order");
+
+    const qty = quantities[p.id] || 1;
+    const defaultUomCode = p.uoms?.[0]?.uom_code || 'UNIT';
+    const uomCode = selectedUoms[p.id] || defaultUomCode;
+    const uom = p.uoms?.find((u) => u.uom_code === uomCode);
+    const uomName = uom?.uom_name || 'Unit';
+    const listPrice = uom?.list_price || p.list_price;
+
+    const warehouseId = customer.province === 'KhanhHoa' ? 'HCM' : 'BD';
+    const stockQty = db.getStockQty(warehouseId, p.id, uomCode);
+    const stockStatus = stockQty > 5 ? 'In' : stockQty > 0 ? 'Low' : 'Out';
+    const isBackorder = stockQty < qty;
+
+    const cart = db.getCart(dataSaleId, customer.id);
+    const existingIdx = cart.findIndex(item => item.product_id === p.id && item.uom_code === uomCode);
+
+    if (existingIdx >= 0) {
+      cart[existingIdx].qty += qty;
+      cart[existingIdx].stock_status_snapshot = stockStatus;
+      cart[existingIdx].stock_qty_snapshot = stockQty;
+      cart[existingIdx].backorder_flag = cart[existingIdx].qty > stockQty;
+      cart[existingIdx].line_amount_snapshot = cart[existingIdx].qty * cart[existingIdx].net_price_snapshot;
+    } else {
+      cart.push({
+        product_id: p.id,
+        qty,
+        uom_code: uomCode,
+        uom_name: uomName,
+        list_price_snapshot: listPrice,
+        net_price_snapshot: listPrice,
+        line_amount_snapshot: qty * listPrice,
+        stock_status_snapshot: stockStatus,
+        stock_qty_snapshot: stockQty,
+        backorder_flag: isBackorder
+      });
+    }
+
+    db.updateCart(dataSaleId, customer.id, cart);
+    alert('Added ' + qty + ' ' + uomName + ' x ' + p.name + ' to Draft Order');
+    setQuantities(prev => ({ ...prev, [p.id]: 1 }));
   };
+
+  const renderSuggestionSection = (title: string, items: typeof suggestions) => (
+    <section>
+      <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">{title}</h3>
+      {items.length === 0 ? (
+        <div className="bg-white p-3 rounded-xl shadow-sm border border-gray-200 text-xs text-gray-400">
+          Chưa có sản phẩm đề xuất.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {items.map((s) => {
+            const p = products.find((prod) => prod.id === s.product_id);
+            if (!p) return null;
+
+            const warehouseId = customer.province === 'KhanhHoa' ? 'HCM' : 'BD';
+            const currentUomCode = selectedUoms[p.id] || s.default_uom_code || (p.uoms?.[0]?.uom_code || 'UNIT');
+            const currentUom = p.uoms?.find(u => u.uom_code === currentUomCode);
+            const price = currentUom?.list_price || p.list_price;
+            const stockQty = db.getStockQty(warehouseId, p.id, currentUomCode);
+            const stockStatus = stockQty > 5 ? 'In' : stockQty > 0 ? 'Low' : 'Out';
+            const stockColor = stockStatus === 'In' ? 'text-green-600' : stockStatus === 'Low' ? 'text-orange-600' : 'text-red-600';
+            const stockLabel = stockStatus === 'In'
+              ? 'Còn hàng (' + stockQty + ')'
+              : stockStatus === 'Low'
+                ? 'Sắp hết (' + stockQty + ')'
+                : 'Hết hàng (0)';
+
+            return (
+              <div key={s.id} className="bg-white p-3 rounded-xl shadow-sm border border-gray-200">
+                <div className="flex justify-between items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-gray-800 text-sm">{text(p.name)}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{text(s.note || p.spec)}</p>
+                    <p className="text-[10px] text-gray-400 mt-1">Điểm đề xuất: {s.confidence_score}</p>
+
+                    {p.uoms && p.uoms.length > 0 && (
+                      <div className="mt-2">
+                        <select
+                          value={currentUomCode}
+                          onChange={(e) => setSelectedUoms({ ...selectedUoms, [p.id]: e.target.value })}
+                          className="text-xs border border-gray-300 rounded px-2 py-1 bg-gray-50"
+                        >
+                          {p.uoms.map((u) => (
+                            <option key={u.uom_code} value={u.uom_code}>{u.uom_name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 mt-2 items-center">
+                      <p className="text-xs text-blue-600 font-bold">{formatCurrency(price)}</p>
+                      <span className={'text-[10px] font-medium ' + stockColor + ' bg-gray-50 px-1 rounded border border-gray-100'}>
+                        {stockLabel}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 mt-3">
+                  <input
+                    type="number"
+                    min="1"
+                    value={quantities[p.id] || 1}
+                    onChange={(e) => setQuantities({ ...quantities, [p.id]: parseInt(e.target.value, 10) || 1 })}
+                    className="w-16 p-1.5 border border-gray-200 rounded text-center text-sm"
+                  />
+                  <button
+                    onClick={() => handleAdd(p)}
+                    disabled={!isSale}
+                    className={
+                      'flex-1 py-1.5 rounded text-xs font-bold flex items-center justify-center gap-1 ' +
+                      (isSale ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-200 text-gray-400')
+                    }
+                  >
+                    <ShoppingCart size={14} />
+                    {stockStatus === 'Out' ? 'Đặt trước' : 'Thêm'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <div className="space-y-6">
-      <section>
-        <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">NOT_REORDER_3M</h3>
-        <div className="bg-white p-3 rounded-xl shadow-sm border border-gray-200">
-          <div className="flex justify-between items-center">
-            <div>
-              <p className="font-bold text-gray-800 text-sm">Sản phẩm A</p>
-              <p className="text-xs text-gray-500">Chưa mua lại trong 3 tháng</p>
-            </div>
-            <button
-              onClick={handleAdd}
-              disabled={!isSale}
-              className={`px-3 py-1.5 rounded text-xs font-bold ${isSale ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-200 text-gray-400'}`}
-            >
-              Thêm
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section>
-        <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">RECOMMENDED</h3>
-        <div className="bg-white p-3 rounded-xl shadow-sm border border-gray-200">
-          <div className="flex justify-between items-center">
-            <div>
-              <p className="font-bold text-gray-800 text-sm">Sản phẩm B</p>
-              <p className="text-xs text-gray-500">Gợi ý mua kèm</p>
-            </div>
-            <button
-              onClick={handleAdd}
-              disabled={!isSale}
-              className={`px-3 py-1.5 rounded text-xs font-bold ${isSale ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-200 text-gray-400'}`}
-            >
-              Thêm
-            </button>
-          </div>
-        </div>
-      </section>
+      {renderSuggestionSection('NOT_REORDER_3M', notReorderSuggestions)}
+      {renderSuggestionSection('RECOMMENDED', recommendedSuggestions)}
     </div>
   );
 }
@@ -1543,13 +1876,6 @@ function SuggestTab({ user, customer }: { user: User, customer: Customer }) {
 // --- TAB I: PROMOTION ---
 
 function PromotionTab({ user, customer }: { user: User, customer: Customer }) {
-  const isSale = user.role === 'SALE';
-
-  const handleApply = () => {
-    if (!isSale) return;
-    alert("Applied voucher");
-  };
-
   return (
     <div className="space-y-4">
       <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide">Vouchers</h3>
@@ -1564,13 +1890,6 @@ function PromotionTab({ user, customer }: { user: User, customer: Customer }) {
               <p className="font-bold text-blue-600 text-sm">{v.code}</p>
               <p className="text-xs text-gray-500">{v.desc}</p>
             </div>
-            <button
-              onClick={handleApply}
-              disabled={!isSale}
-              className={`px-3 py-1.5 rounded text-xs font-bold ${isSale ? 'bg-orange-100 text-orange-700 hover:bg-orange-200' : 'bg-gray-100 text-gray-400'}`}
-            >
-              Áp dụng
-            </button>
           </div>
         ))}
       </div>
@@ -1620,13 +1939,7 @@ function DebtTab({ user, customer }: { user: User, customer: Customer }) {
     }
   ];
 
-  const sortedLines = [...demoLines].sort((a, b) => {
-    const statusOrder: Record<string, number> = { "Overdue": 1, "DueSoon": 2, "Normal": 3 };
-    if (statusOrder[a.status] !== statusOrder[b.status]) {
-      return statusOrder[a.status] - statusOrder[b.status];
-    }
-    return a.due_date.localeCompare(b.due_date);
-  });
+  const sortedLines = [...demoLines].sort((a, b) => a.doc_date.localeCompare(b.doc_date));
 
   const totalDebt = demoLines.reduce((sum, d) => sum + d.balance, 0);
   const overdueDebt = demoLines.filter(d => d.status === 'Overdue').reduce((sum, d) => sum + d.balance, 0);
@@ -1646,36 +1959,42 @@ function DebtTab({ user, customer }: { user: User, customer: Customer }) {
         </div>
       </div>
 
-      <div className="space-y-3">
-        {sortedLines.length === 0 && <p className="text-sm text-gray-400 text-center">Không có công nợ.</p>}
-        {sortedLines.map(d => (
-          <div key={d.id} className="bg-white p-3 rounded-xl shadow-sm border border-gray-200">
-            <div className="flex justify-between items-start mb-2">
-              <div>
-                <p className="font-bold text-gray-800 text-sm">{text(d.doc_code)}</p>
-                <p className="text-[10px] text-gray-500">{text(d.doc_type)} • {text(d.doc_date)}</p>
-              </div>
-              <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${d.status === 'Overdue' ? 'bg-red-100 text-red-700' :
-                d.status === 'DueSoon' ? 'bg-orange-100 text-orange-700' :
-                  'bg-gray-100 text-gray-700'
-                }`}>
-                {d.status === 'Overdue' ? 'Quá hạn' : d.status === 'DueSoon' ? 'Sắp đến hạn' : 'Bình thường'}
-              </span>
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+        <div className="overflow-x-auto">
+          <div className="min-w-[760px]">
+            <div
+              className="grid px-3 py-2 bg-gray-50 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase"
+              style={{ gridTemplateColumns: '130px minmax(220px, 1fr) 130px 130px 130px' }}
+            >
+              <span className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 pr-3">Ngày tháng</span>
+              <span>Nội dung</span>
+              <span className="text-right">Phát sinh</span>
+              <span className="text-right">Thanh toán</span>
+              <span className="text-right">Còn lại</span>
             </div>
 
-            <div className="flex justify-between items-center text-xs mt-2 pt-2 border-t border-gray-100">
-              <div className="text-gray-500">
-                <p>Hạn: {text(d.due_date)}</p>
-                <p>Đã trả: {formatCurrency(d.paid_amount)}</p>
+            {sortedLines.length === 0 && <p className="text-sm text-gray-400 text-center py-4">Không có công nợ.</p>}
+            {sortedLines.map((d) => (
+              <div
+                key={d.id}
+                className="grid px-3 py-2 border-b border-gray-100 last:border-0 text-xs items-start"
+                style={{ gridTemplateColumns: '130px minmax(220px, 1fr) 130px 130px 130px' }}
+              >
+                <span className="sticky left-0 z-10 bg-white border-r border-gray-100 pr-3 text-gray-600 whitespace-nowrap">
+                  {text(d.doc_date)}
+                </span>
+                <span className="text-gray-700 whitespace-nowrap overflow-hidden text-ellipsis pr-2">
+                  {text(d.doc_type)} - {text(d.doc_code)}
+                </span>
+                <span className="text-right text-gray-800 whitespace-nowrap">{formatCurrency(d.amount)}</span>
+                <span className="text-right text-green-700 whitespace-nowrap">{formatCurrency(d.paid_amount)}</span>
+                <span className="text-right font-bold text-red-600 whitespace-nowrap">{formatCurrency(d.balance)}</span>
               </div>
-              <div className="text-right">
-                <p className="text-gray-500">Tổng: {formatCurrency(d.amount)}</p>
-                <p className="font-bold text-red-600 mt-0.5">Còn: {formatCurrency(d.balance)}</p>
-              </div>
-            </div>
+            ))}
           </div>
-        ))}
+        </div>
       </div>
     </div>
   );
 }
+

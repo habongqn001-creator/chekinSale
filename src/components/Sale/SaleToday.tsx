@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { User } from '../../types';
 import { db } from '../../data';
-import { text, todayVNDate } from '../../utils';
+import { distanceMeters, text, todayVNDate } from '../../utils';
 import {
   ChevronRight,
   Clock,
@@ -12,12 +12,49 @@ import {
 import CustomerVisitDetail from './CustomerVisitDetail';
 
 type Tab = 'ALL' | 'VISITED' | 'PENDING';
+type LatLng = { lat: number; lng: number };
+
+const DISTRICT_COORDS: Record<string, LatLng> = {
+  NhaTrang: { lat: 12.2388, lng: 109.1967 },
+  CamRanh: { lat: 11.9214, lng: 109.1591 },
+  NinhHoa: { lat: 12.5020, lng: 109.1221 },
+  QuyNhon: { lat: 13.7820, lng: 109.2197 },
+  AnNhon: { lat: 13.8874, lng: 109.1129 },
+  PhuCat: { lat: 13.8568, lng: 109.0839 },
+};
+
+function normalizeKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, '');
+}
+
+function mapLink(dest: LatLng, origin?: LatLng | null): string {
+  const base = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}`;
+  return origin ? `${base}&origin=${origin.lat},${origin.lng}` : base;
+}
 
 export default function SaleToday({ user }: { user: User }) {
   const [activeTab, setActiveTab] = useState<Tab>('ALL');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [deviceLoc, setDeviceLoc] = useState<LatLng | null>(null);
 
   const today = todayVNDate();
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setDeviceLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      },
+      () => {
+        setDeviceLoc(null);
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, []);
 
   // 1. Get Sale's plan for today
   const planLines = useMemo(() => {
@@ -27,15 +64,32 @@ export default function SaleToday({ user }: { user: User }) {
     return db.getPlanLines(salePlan.id).map(l => {
       const visits = db.getVisitsByCustomer(user.id, l.customer_id);
       const isVisited = visits.some(v => v.checkin_time.startsWith(today));
-      return { ...l, isVisited };
+      const customer = db.getCustomerById(l.customer_id);
+      const districtKey = normalizeKey(customer?.district || '');
+      const base = DISTRICT_COORDS[districtKey] || { lat: 10.762622, lng: 106.660172 };
+      const hash = Array.from(l.customer_id).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+      const lat = base.lat + ((hash % 13) - 6) * 0.00012;
+      const lng = base.lng + ((hash % 17) - 8) * 0.00012;
+      const distanceM = deviceLoc ? Math.round(distanceMeters(deviceLoc.lat, deviceLoc.lng, lat, lng)) : null;
+      return { ...l, isVisited, lat, lng, distanceM };
     });
-  }, [user.id, today]);
+  }, [user.id, today, deviceLoc]);
 
   // 2. Filter by tab
   const filteredLines = useMemo(() => {
-    if (activeTab === 'VISITED') return planLines.filter(l => l.isVisited);
-    if (activeTab === 'PENDING') return planLines.filter(l => !l.isVisited);
-    return planLines;
+    const base =
+      activeTab === 'VISITED'
+        ? planLines.filter((l) => l.isVisited)
+        : activeTab === 'PENDING'
+          ? planLines.filter((l) => !l.isVisited)
+          : [...planLines];
+
+    return [...base].sort((a, b) => {
+      if (a.distanceM === null && b.distanceM === null) return 0;
+      if (a.distanceM === null) return 1;
+      if (b.distanceM === null) return -1;
+      return a.distanceM - b.distanceM;
+    });
   }, [planLines, activeTab]);
 
   if (selectedCustomerId) {
@@ -101,6 +155,17 @@ export default function SaleToday({ user }: { user: User }) {
                     <MapPin size={10} className="text-blue-400" />
                     <span className="truncate max-w-[150px]">{text(l.customer_address_snapshot)}</span>
                   </div>
+                  <a
+                    href={mapLink({ lat: l.lat, lng: l.lng }, deviceLoc)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 text-[10px] text-blue-600 underline mt-1"
+                  >
+                    <MapPin size={10} />
+                    GPS: {l.lat.toFixed(6)}, {l.lng.toFixed(6)}
+                    {l.distanceM !== null && <> | Cách: {l.distanceM >= 1000 ? `${(l.distanceM / 1000).toFixed(2)}km` : `${l.distanceM}m`}</>}
+                  </a>
                 </div>
               </div>
               <ChevronRight size={18} className="text-gray-300 group-hover:text-blue-400 transition-colors" />

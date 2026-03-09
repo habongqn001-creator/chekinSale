@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { User } from '../../types';
-import { text } from '../../utils';
+import { useI18n } from '../../i18nContext';
 import {
   ChevronRight,
   ClipboardCheck,
@@ -10,88 +10,74 @@ import {
   Bell,
   FileText,
   Clock,
-  Send
+  Send,
+  BriefcaseBusiness,
+  Truck,
 } from 'lucide-react';
-import SupApprovals from './SupApprovals';
-import SupMonitor from './SupMonitor';
-import PhieuDangKy from '../Sale/PhieuDangKy';
-import BangChamCong from '../Sale/BangChamCong';
-import SaleRequest from '../Sale/SaleRequest';
 
-type SubView = 'MENU' | 'APPROVALS' | 'MONITOR' | 'LEAVE' | 'TIMEKEEPING' | 'REQUEST';
-
-export default function SupMore({ user }: { user: User }) {
-  const [subView, setSubView] = useState<SubView>('MENU');
-
-  if (subView === 'APPROVALS') return <SupApprovals user={user} onBack={() => setSubView('MENU')} />;
-  if (subView === 'MONITOR') return <SupMonitor user={user} onBack={() => setSubView('MENU')} />;
-  if (subView === 'LEAVE') return <PhieuDangKy user={user} onBack={() => setSubView('MENU')} />;
-  if (subView === 'TIMEKEEPING') return <BangChamCong user={user} onBack={() => setSubView('MENU')} />;
-  if (subView === 'REQUEST') return <SaleRequest user={user} onBack={() => setSubView('MENU')} />;
+export default function SupMore({ user, onNavigate }: { user: User; onNavigate: (tab: any) => void }) {
+  const { t } = useI18n();
 
   return (
     <div className="space-y-4 pb-20 bg-gray-50 min-h-screen">
-      <h2 className="text-xl font-bold text-gray-800 px-1">Thêm</h2>
+      <h2 className="text-xl font-bold text-gray-800 px-1">{t('nav.more')}</h2>
 
-      {/* Main Functions */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden divide-y divide-gray-50">
         <MenuButton
           icon={<ClipboardCheck size={20} />}
-          label="Phê duyệt (Approvals)"
+          label={t('more.approvals')}
           iconBg="bg-blue-50"
           iconColor="text-blue-600"
-          onClick={() => setSubView('APPROVALS')}
+          onClick={() => onNavigate('APPROVALS')}
         />
         <MenuButton
           icon={<BarChart3 size={20} />}
-          label="Giám sát (Monitor)"
+          label={t('more.monitor')}
           iconBg="bg-orange-50"
           iconColor="text-orange-600"
-          onClick={() => setSubView('MONITOR')}
+          onClick={() => onNavigate('MONITOR')}
         />
         <MenuButton
           icon={<FileText size={20} />}
-          label="Phiếu Đăng Ký"
+          label={t('more.form')}
           iconBg="bg-purple-50"
           iconColor="text-purple-600"
-          onClick={() => setSubView('LEAVE')}
+          onClick={() => onNavigate('LEAVE')}
         />
         <MenuButton
           icon={<Clock size={20} />}
-          label="Bảng Chấm Công chi tiết"
+          label={t('more.attendance')}
           iconBg="bg-green-50"
           iconColor="text-green-600"
-          onClick={() => setSubView('TIMEKEEPING')}
+          onClick={() => onNavigate('TIMEKEEPING')}
         />
         <MenuButton
           icon={<Send size={20} />}
-          label="Request"
+          label={t('more.request')}
           iconBg="bg-indigo-50"
           iconColor="text-indigo-600"
-          onClick={() => setSubView('REQUEST')}
+          onClick={() => onNavigate('REQUEST')}
+        />
+        <MenuButton
+          icon={<BriefcaseBusiness size={20} />}
+          label={t('tripProposal.title')}
+          iconBg="bg-teal-50"
+          iconColor="text-teal-600"
+          onClick={() => onNavigate('BUSINESS_PROPOSAL')}
+        />
+        <MenuButton
+          icon={<Truck size={20} />}
+          label={t('delivery.menu')}
+          iconBg="bg-cyan-50"
+          iconColor="text-cyan-700"
+          onClick={() => onNavigate('DELIVERY')}
         />
       </div>
 
-      {/* System Settings Group */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden divide-y divide-gray-50 mt-6">
-        <MenuButton
-          icon={<HelpCircle size={20} />}
-          label="Trung tâm hỗ trợ"
-          iconBg="bg-gray-50"
-          iconColor="text-gray-500"
-        />
-        <MenuButton
-          icon={<Bell size={20} />}
-          label="Thông báo"
-          iconBg="bg-gray-50"
-          iconColor="text-gray-500"
-        />
-        <MenuButton
-          icon={<Settings size={20} />}
-          label="Cài đặt hệ thống"
-          iconBg="bg-gray-50"
-          iconColor="text-gray-500"
-        />
+        <MenuButton icon={<HelpCircle size={20} />} label={t('supMore.helpCenter')} iconBg="bg-gray-50" iconColor="text-gray-500" />
+        <MenuButton icon={<Bell size={20} />} label={t('supMore.notifications')} iconBg="bg-gray-50" iconColor="text-gray-500" />
+        <MenuButton icon={<Settings size={20} />} label={t('supMore.systemSettings')} iconBg="bg-gray-50" iconColor="text-gray-500" />
       </div>
 
       <div className="px-4 py-8 text-center">
@@ -101,22 +87,23 @@ export default function SupMore({ user }: { user: User }) {
   );
 }
 
-function MenuButton({ icon, label, iconBg, iconColor, onClick }: {
-  icon: React.ReactNode,
-  label: string,
-  iconBg: string,
-  iconColor: string,
-  onClick?: () => void
+function MenuButton({
+  icon,
+  label,
+  iconBg,
+  iconColor,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  iconBg: string;
+  iconColor: string;
+  onClick?: () => void;
 }) {
   return (
-    <button
-      onClick={onClick}
-      className="w-full flex items-center justify-between p-4 hover:bg-gray-50 active:bg-gray-100 transition-colors group"
-    >
+    <button onClick={onClick} className="w-full flex items-center justify-between p-4 hover:bg-gray-50 active:bg-gray-100 transition-colors group">
       <div className="flex items-center gap-4">
-        <div className={`p-2.5 ${iconBg} ${iconColor} rounded-2xl transition-transform group-active:scale-95`}>
-          {icon}
-        </div>
+        <div className={`p-2.5 ${iconBg} ${iconColor} rounded-2xl transition-transform group-active:scale-95`}>{icon}</div>
         <span className="text-sm font-bold text-gray-700">{label}</span>
       </div>
       <ChevronRight size={18} className="text-gray-300" />

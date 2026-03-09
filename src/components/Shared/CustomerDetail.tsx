@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { User, Customer, Visit, Task, Product, CartItem, OrderRequest, OrderRequestLine } from '../../types';
 import { db } from '../../data';
-import { text, normalizeTier, formatCurrency, todayVNDate, addDays } from '../../utils';
+import { text, normalizeTier, formatCurrency, todayVNDate, addDays, formatDateVN, formatDateTimeVN } from '../../utils';
+import { useDebouncedValue } from '../../shared/hooks/useDebouncedValue';
 import { 
   ArrowLeft, 
   Phone, 
@@ -371,7 +372,7 @@ function TaskTab({ user, customer, onUpdate }: { user: User, customer: Customer,
                   {text(t.result)}
                 </span>
               </div>
-              <p className="text-[10px] text-gray-400 mt-1">Hoàn thành: {t.completed_at_server ? new Date(t.completed_at_server).toLocaleDateString() : t.due_date}</p>
+              <p className="text-[10px] text-gray-400 mt-1">Hoàn thành: {t.completed_at_server ? formatDateVN(t.completed_at_server) : formatDateVN(t.due_date)}</p>
             </div>
           ))}
         </div>
@@ -384,12 +385,13 @@ function ProductTab({ user, customer }: { user: User, customer: Customer }) {
   const isSale = user.role === 'SALE';
   const products = db.getProducts();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [selectedUoms, setSelectedUoms] = useState<Record<string, string>>({});
 
   const filtered = products.filter(p => 
-    p.name.toLowerCase().includes(search.toLowerCase()) || 
-    (p.spec && p.spec.toLowerCase().includes(search.toLowerCase()))
+    p.name.toLowerCase().includes(debouncedSearch.toLowerCase()) || 
+    (p.spec && p.spec.toLowerCase().includes(debouncedSearch.toLowerCase()))
   );
 
   const handleAdd = (p: Product) => {
@@ -606,7 +608,7 @@ function HistoryTab({ user, customer }: { user: User, customer: Customer }) {
                     <div key={v.id} className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                         <div onClick={() => setExpandedId(expandedId === v.id ? null : v.id)} className="p-3 flex justify-between items-center cursor-pointer">
                             <div>
-                                <p className="text-sm font-bold text-gray-800">{new Date(v.checkin_time).toLocaleDateString()} {new Date(v.checkin_time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</p>
+                                <p className="text-sm font-bold text-gray-800">{formatDateTimeVN(v.checkin_time)}</p>
                                 <p className="text-[10px] text-gray-400 mt-0.5 uppercase font-bold">{text(v.visit_status_detail || v.status)}</p>
                             </div>
                             <span className={`text-[9px] font-bold px-2 py-0.5 rounded uppercase ${v.meet_result === 'Meet' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
@@ -643,7 +645,7 @@ function PurchasesTab({ user, customer }: { user: User, customer: Customer }) {
                         <div onClick={() => setExpandedId(expandedId === o.id ? null : o.id)} className="p-3 flex justify-between items-center cursor-pointer">
                             <div>
                                 <p className="text-sm font-bold text-gray-800">#{o.id.slice(-6)}</p>
-                                <p className="text-[10px] text-gray-400 font-bold">{new Date(o.requested_time).toLocaleDateString()}</p>
+                                <p className="text-[10px] text-gray-400 font-bold">{formatDateVN(o.requested_time)}</p>
                             </div>
                             <div className="text-right">
                                 <p className="text-sm font-bold text-blue-600">{formatCurrency(o.total_amount)}</p>
@@ -674,3 +676,4 @@ function PurchasesTab({ user, customer }: { user: User, customer: Customer }) {
         </div>
     );
 }
+

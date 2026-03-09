@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { User } from '../../types';
 import { db } from '../../data';
+import { useI18n } from '../../i18nContext';
 import {
   todayVNDate,
   getLast30DaysStart,
@@ -32,16 +33,10 @@ interface Props {
 type DateRangePreset = 'This Month' | 'Last 30 Days' | 'This Week';
 
 export default function SaleHome({ user }: Props) {
+  const { t } = useI18n();
   const [preset, setPreset] = useState<DateRangePreset>('This Month');
   const [fromDate, setFromDate] = useState(getStartOfMonth());
   const [toDate, setToDate] = useState(todayVNDate());
-
-  // Trigger for recalculation
-  const [calcTrigger, setCalcTrigger] = useState(0);
-
-  const handleApply = () => {
-    setCalcTrigger(prev => prev + 1);
-  };
 
   const handlePresetChange = (p: DateRangePreset) => {
     setPreset(p);
@@ -110,7 +105,7 @@ export default function SaleHome({ user }: Props) {
       customersWithTasks,
       customersWithOverdue
     };
-  }, [user.id, calcTrigger, fromDate, toDate]); // Recalc when trigger or dates change (after apply)
+  }, [user.id, fromDate, toDate]); // Recalc when dates change
 
   return (
     <div className="space-y-4 pb-20">
@@ -121,48 +116,47 @@ export default function SaleHome({ user }: Props) {
             <button
               key={p}
               onClick={() => handlePresetChange(p)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${preset === p
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              className={`px-4 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${preset === p
+                ? 'bg-[#3492ab] text-white'
+                : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
                 }`}
             >
-              {text(p)}
+              {p === 'This Month' ? t('filter.thisMonth') : p === 'Last 30 Days' ? t('filter.last30Days') : t('filter.thisWeek')}
             </button>
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 mb-3">
+        <div className="grid grid-cols-2 gap-4 mb-4">
           <div>
-            <label className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">From</label>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm"
-            />
+            <label className="text-xs uppercase text-gray-400 font-bold mb-1 block">{t('filter.from')}</label>
+            <div className="relative">
+              <input
+                type="text"
+                value={toDateOnlyVN(fromDate)}
+                readOnly
+                className="w-full p-3 bg-gray-50 border border-gray-100 rounded-xl text-sm font-medium"
+              />
+              <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+            </div>
           </div>
           <div>
-            <label className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">To</label>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm"
-            />
+            <label className="text-xs uppercase text-gray-400 font-bold mb-1 block">{t('filter.to')}</label>
+            <div className="relative">
+              <input
+                type="text"
+                value={toDateOnlyVN(toDate)}
+                readOnly
+                className="w-full p-3 bg-gray-50 border border-gray-100 rounded-xl text-sm font-medium"
+              />
+              <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+            </div>
           </div>
         </div>
-
-        <button
-          onClick={handleApply}
-          className="w-full bg-blue-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-blue-700 active:bg-blue-800 transition-colors"
-        >
-          Apply Filter
-        </button>
       </div>
 
       {/* B) Tier Breakdown Chart */}
       <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-4">
-        <h3 className="font-semibold text-gray-800 text-sm mb-4">Phân hạng Khách hàng</h3>
+        <h3 className="font-semibold text-gray-800 text-sm mb-4">{t('chart.tierBreakdown')}</h3>
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
@@ -175,7 +169,7 @@ export default function SaleHome({ user }: Props) {
                 cursor={{ fill: '#F3F4F6' }}
                 contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)' }}
               />
-              <Bar dataKey="value" fill="#3B82F6" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="value" fill="#3492ab" radius={[4, 4, 0, 0]} barSize={40} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -185,28 +179,28 @@ export default function SaleHome({ user }: Props) {
       <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
-            <div className="p-2 bg-green-100 rounded-lg text-green-600">
+            <div className="p-2 bg-[#3492ab]/10 rounded-lg text-[#3492ab]">
               <TrendingUp size={18} />
             </div>
-            <h3 className="font-semibold text-gray-800">Revenue</h3>
+            <h3 className="font-semibold text-gray-800">{t('chart.revenue')}</h3>
           </div>
-          <span className={`text-sm font-bold ${metrics.percent >= 100 ? 'text-green-600' : 'text-orange-500'}`}>
+          <span className="text-sm font-bold text-[#3492ab]">
             {text(metrics.percent)}%
           </span>
         </div>
 
         <div className="mb-2">
           <div className="flex justify-between text-xs mb-1">
-            <span className="text-gray-500">Achieved</span>
+            <span className="text-gray-500">{t('chart.achieved')}</span>
             <span className="font-medium text-gray-900">{formatCurrency(metrics.revenue)}</span>
           </div>
           <div className="flex justify-between text-xs mb-2">
-            <span className="text-gray-500">Target</span>
+            <span className="text-gray-500">{t('chart.target')}</span>
             <span className="font-medium text-gray-900">{formatCurrency(metrics.target)}</span>
           </div>
-          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+          <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
             <div
-              className={`h-full rounded-full ${metrics.percent >= 100 ? 'bg-green-500' : 'bg-orange-500'}`}
+              className="h-full rounded-full bg-[#3492ab]"
               style={{ width: `${Math.min(metrics.percent, 100)}%` }}
             />
           </div>
@@ -217,34 +211,39 @@ export default function SaleHome({ user }: Props) {
         {/* D) Customer Care */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
           <div className="flex items-center gap-2 mb-3">
-            <div className="p-2 bg-blue-100 rounded-lg text-blue-600">
+            <div className="p-2 bg-[#3492ab]/10 rounded-lg text-[#3492ab]">
               <Users size={18} />
             </div>
-            <h3 className="font-semibold text-gray-800 text-sm">Care</h3>
+            <h3 className="font-bold text-gray-800 text-sm">Care</h3>
           </div>
-          <div className="flex items-end gap-1">
-            <span className="text-2xl font-bold text-gray-900">{text(metrics.visitedCount)}</span>
-            <span className="text-sm text-gray-400 mb-1">/ {text(metrics.managedCount)}</span>
+          <div className="flex items-end justify-between">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-3xl font-black text-gray-900 leading-none">{text(metrics.visitedCount)}</span>
+              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Completed</p>
+            </div>
+            <div className="flex flex-col items-end gap-0.5">
+              <span className="text-xl font-bold text-gray-400 leading-none">{text(metrics.managedCount)}</span>
+              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{t('chart.target')}</p>
+            </div>
           </div>
-          <p className="text-xs text-gray-500 mt-1">Customers visited</p>
         </div>
 
         {/* E) Tasks */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
           <div className="flex items-center gap-2 mb-3">
-            <div className="p-2 bg-purple-100 rounded-lg text-purple-600">
+            <div className="p-2 bg-[#3492ab]/10 rounded-lg text-[#3492ab]">
               <ClipboardList size={18} />
             </div>
-            <h3 className="font-semibold text-gray-800 text-sm">Tasks</h3>
+            <h3 className="font-bold text-gray-800 text-sm">Tasks</h3>
           </div>
-          <div className="space-y-1">
-            <div className="flex justify-between items-center">
-              <span className="text-xs text-gray-500">To Do</span>
-              <span className="font-bold text-gray-900">{text(metrics.customersWithTasks)}</span>
+          <div className="flex items-end justify-between">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-3xl font-black text-gray-900 leading-none">{text(metrics.customersWithTasks)}</span>
+              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Open</p>
             </div>
-            <div className="flex justify-between items-center">
-              <span className="text-xs text-red-500">Overdue</span>
-              <span className="font-bold text-red-600">{text(metrics.customersWithOverdue)}</span>
+            <div className="flex flex-col items-end gap-0.5">
+              <span className="text-xl font-bold text-gray-400 leading-none">{text(metrics.customersWithOverdue)}</span>
+              <p className="text-[10px] text-red-400 font-bold uppercase tracking-wider">Overdue</p>
             </div>
           </div>
         </div>

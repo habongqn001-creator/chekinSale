@@ -89,8 +89,10 @@ export function addDays(dateStr: string, days: number): string {
 
 // --- Tier Normalization ---
 
-export function normalizeTier(tier: string): string {
-  const t = tier.toLowerCase().trim();
+export function normalizeTier(tier: unknown): string {
+  const t = (typeof tier === 'string' ? tier : typeof tier === 'number' ? String(tier) : '')
+    .toLowerCase()
+    .trim();
   if (t.includes('diam')) return 'Diamond';
   if (t.includes('plat')) return 'Platinum';
   if (t.includes('gold')) return 'Gold';
@@ -109,6 +111,30 @@ export function text(v: any): string {
 
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
+}
+
+export function formatDateVN(date: Date | string | number | null | undefined): string {
+  if (date === null || date === undefined || date === '') return '';
+  const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function formatDateTimeVN(date: Date | string | number | null | undefined): string {
+  if (date === null || date === undefined || date === '') return '';
+  const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
 }
 
 export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {

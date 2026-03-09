@@ -1,0 +1,181 @@
+# Prompt: Tích hợp Dataverse vào React/TypeScript Web App
+
+---
+
+## Bối cảnh
+
+Tôi đang xây dựng React/TypeScript web app cần gọi dữ liệu từ **Microsoft Dataverse** qua **OData Web API v9.2**.
+
+- **Org URL**: `https://wecare-ii.crm5.dynamics.com`
+- **API Base**: `https://wecare-ii.crm5.dynamics.com/api/data/v9.2/`
+- **Auth**: Implicit OAuth 2.0 popup login (dùng public Client ID, không cần Azure App Registration)
+
+---
+
+## Authentication — Implicit OAuth 2.0 Popup
+
+File [implicitAuthService.ts](file:///e:/Wecare/Web-App-We-Care/implicitAuthService.ts) — copy nguyên vào project:
+
+```typescript
+const DYNAMICS_RESOURCE = 'https://wecare-ii.crm5.dynamics.com/';
+const CLIENT_ID = '51f81489-12ee-4a9e-aaae-a2591f45987d';
+const REDIRECT_URI = window.location.origin;
+const TOKEN_KEY = 'dynamics_access_token';
+const EXPIRY_KEY = 'dynamics_token_expiry';
+const USER_KEY = 'dynamics_user_info';
+
+export interface UserInfo { name?: string; username: string; email?: string; }
+
+const decodeJwtPayload = (token: string) => {
+  let b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  const pad = b64.length % 4;
+  if (pad) b64 += '='.repeat(4 - pad);
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))));
+};
+
+export const isTokenValid = (): boolean => {
+  const expiry = localStorage.getItem(EXPIRY_KEY);
+  return !!expiry && Date.now() < parseInt(expiry) - 300000;
+};
+
+export const getStoredToken = (): string | null => isTokenValid() ? localStorage.getItem(TOKEN_KEY) : null;
+export const getStoredUser = (): UserInfo | null => { try { return JSON.parse(localStorage.getItem(USER_KEY) || ''); } catch { return null; } };
+export const clearToken = () => { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(EXPIRY_KEY); localStorage.removeItem(USER_KEY); };
+
+export const loginWithPopup = (): Promise<string> => new Promise((resolve, reject) => {
+  const url = `https://login.microsoftonline.com/common/oauth2/authorize?${new URLSearchParams({
+    resource: DYNAMICS_RESOURCE, client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, response_type: 'token', prompt: 'select_account',
+  })}`;
+  const popup = window.open(url, 'Login', 'width=500,height=700');
+  if (!popup) { reject(new Error('Popup blocked')); return; }
+  let done = false;
+  const poll = setInterval(() => {
+    try {
+      if (popup.closed && !done) { done = true; clearInterval(poll); reject(new Error('Popup closed')); return; }
+      const href = popup.location.href;
+      if (href.includes('access_token=')) {
+        if (done) return; done = true; clearInterval(poll);
+        const params = new URLSearchParams(href.split('#')[1]);
+        const token = params.get('access_token')!;
+        const payload = decodeJwtPayload(token);
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(EXPIRY_KEY, (Date.now() + parseInt(params.get('expires_in')!) * 1000).toString());
+        localStorage.setItem(USER_KEY, JSON.stringify({ username: payload.upn || payload.unique_name, name: payload.name, email: payload.upn }));
+        popup.close(); resolve(token);
+      }
+    } catch {}
+  }, 500);
+  setTimeout(() => { if (!done) { done = true; clearInterval(poll); popup.close(); reject(new Error('Timeout')); } }, 300000);
+});
+
+export const getToken = async (): Promise<string> => getStoredToken() || loginWithPopup();
+export const logout = () => clearToken();
+```
+
+---
+
+## HTTP Client — Gọi Dataverse API
+
+```typescript
+// services/DataverseHttpClient.ts
+import { getToken } from '../implicitAuthService';
+
+const BASE_URL = 'https://wecare-ii.crm5.dynamics.com/api/data/v9.2';
+
+const headers = async (extra?: Record<string, string>) => ({
+  Authorization: `Bearer ${await getToken()}`,
+  'OData-MaxVersion': '4.0', 'OData-Version': '4.0',
+  'Content-Type': 'application/json', Accept: 'application/json',
+  'Prefer': 'odata.include-annotations="*"',
+  ...extra,
+});
+
+export const dvGet = async <T>(path: string): Promise<T> => {
+  const res = await fetch(`${BASE_URL}/${path}`, { headers: await headers() });
+  if (!res.ok) throw new Error(`GET ${res.status}: ${await res.text()}`);
+  return res.json();
+};
+
+export const dvPost = async <T>(path: string, data: any): Promise<T> => {
+  const res = await fetch(`${BASE_URL}/${path}`, {
+    method: 'POST', headers: await headers({ Prefer: 'return=representation' }), body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(`POST ${res.status}: ${await res.text()}`);
+  return res.json();
+};
+
+export const dvPatch = async (path: string, data: any): Promise<void> => {
+  const res = await fetch(`${BASE_URL}/${path}`, {
+    method: 'PATCH', headers: await headers(), body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(`PATCH ${res.status}: ${await res.text()}`);
+};
+
+export const dvDelete = async (path: string): Promise<void> => {
+  const res = await fetch(`${BASE_URL}/${path}`, { method: 'DELETE', headers: await headers() });
+  if (!res.ok) throw new Error(`DELETE ${res.status}: ${await res.text()}`);
+};
+
+// Phân trang tự động (Dataverse max 5000/page)
+export const dvGetAll = async <T>(path: string): Promise<T[]> => {
+  let url: string | null = `${BASE_URL}/${path}`;
+  const all: T[] = [];
+  while (url) {
+    const res = await fetch(url, { headers: await headers() });
+    if (!res.ok) throw new Error(`GET ${res.status}`);
+    const data = await res.json();
+    all.push(...(data.value || []));
+    url = data['@odata.nextLink'] || null;
+  }
+  return all;
+};
+```
+
+---
+
+## Cách sử dụng — Ví dụ CRUD
+
+```typescript
+import { dvGet, dvGetAll, dvPost, dvPatch, dvDelete } from './services/DataverseHttpClient';
+
+// GET — Lấy danh sách (active, sắp xếp theo tên)
+const customers = await dvGet<{ value: any[] }>(
+  `crdfd_customers?$select=crdfd_name,crdfd_email&$filter=statecode eq 0&$orderby=crdfd_name asc&$top=50`
+);
+
+// GET — Lấy 1 record theo ID
+const customer = await dvGet<any>(`crdfd_customers(${id})`);
+
+// GET — Filter theo Lookup field
+const orders = await dvGet<{ value: any[] }>(
+  `crdfd_sale_orders?$filter=_crdfd_khachhang_value eq ${customerId} and statecode eq 0`
+);
+
+// GET — Expand (join bảng liên quan)
+const details = await dvGet<{ value: any[] }>(
+  `crdfd_saleorderdetails?$filter=_crdfd_socode_value eq ${orderId}&$expand=crdfd_onvi($select=crdfd_giatrichuyenoi)`
+);
+
+// POST — Tạo mới
+await dvPost('crdfd_customers', { crdfd_name: 'Tên KH', crdfd_phonenumber: '0901234567' });
+
+// PATCH — Cập nhật
+await dvPatch(`crdfd_customers(${id})`, { crdfd_name: 'Tên mới' });
+
+// DELETE — Xóa
+await dvDelete(`crdfd_customers(${id})`);
+```
+
+---
+
+## Lưu ý quan trọng
+
+1. **Tên bảng/cột** — Dùng **logical name** (lowercase, prefix `crdfd_`): `crdfd_customers` ✅, `Customers` ❌
+2. **Lookup đọc** — Prefix `_` suffix `_value`: `_crdfd_khachhang_value eq {guid}`
+3. **Lookup ghi** — Dùng `@odata.bind`: `"crdfd_Khachhang@odata.bind": "/crdfd_customerses(guid)"`
+4. **OptionSet** — Header `Prefer: odata.include-annotations="*"` → đọc `record['field@OData.Community.Display.V1.FormattedValue']`
+5. **Statecode** — `0` = Active, `1` = Inactive. Luôn filter `statecode eq 0`
+6. **Phân trang** — Max 5000 records/page, dùng `dvGetAll()` để lấy hết
+7. **CORS** — App phải deploy dưới dạng **Web Resource** trong Dynamics 365, hoặc dùng Vite proxy khi develop local
+
+---

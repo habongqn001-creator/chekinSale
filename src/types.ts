@@ -1,4 +1,13 @@
 export type Role = 'SALE' | 'SUP';
+import type {
+  OrderStatus,
+  PlanStatus,
+  SpecialPriceRequestStatus,
+  TaskStatus,
+  VisitStage,
+  VisitStatus,
+  WeeklyPlanStatus,
+} from './domain/status';
 
 export interface User {
   id: string;
@@ -24,6 +33,20 @@ export interface Customer {
   care_status: string;
   status: 'Active' | 'Suspended';
   owner_sale_id: string;
+  owner_sale_text?: string;
+  owner_name?: string;
+  owner_email?: string;
+  geo_lat?: number;
+  geo_lng?: number;
+  // Onboarding / profile fields
+  store_type?: string;
+  tax_code?: string;
+  birth_date?: string; // YYYY-MM-DD
+  industry_detail?: string;
+  payment_term?: string;
+  initial_potential?: string;
+  representative_desc?: string;
+  initial_general_info?: string;
   // New fields
   current_ar_debt?: number;
   reward_next_period?: string;
@@ -39,7 +62,7 @@ export interface Task {
   title: string;
   due_date: string; // YYYY-MM-DD
   priority: 'High' | 'Medium' | 'Low';
-  status: 'Open' | 'Done' | 'Đang xử lý' | 'Hoàn Thành';
+  status: TaskStatus;
   result?: 'Thành Công' | 'Không Thành Công';
   result_note?: string;
   completed_at_server?: string;
@@ -48,11 +71,12 @@ export interface Task {
 
 export interface Visit {
   id: string;
+  dataverse_visit_id?: string;
   sale_id: string;
   customer_id: string;
   checkin_time: string; // ISO timestamp
   checkout_time?: string; // ISO timestamp
-  status: 'Pending' | 'InProgress' | 'Completed' | 'NoMeet';
+  status: VisitStatus;
   meet_result?: 'Meet' | 'NoMeet';
   no_meet_reason?: string;
   summary?: string;
@@ -72,7 +96,7 @@ export interface Visit {
   checkout_distance_m?: number;
   checkout_accuracy_m?: number;
   visit_status_detail?: string;
-  visit_stage?: 'NEW' | 'CHECKED_IN' | 'STATUS_SELECTED' | 'COMPLETED';
+  visit_stage?: VisitStage;
   duration_min?: number;
 }
 
@@ -80,7 +104,7 @@ export interface OrderRequest {
   id: string;
   sale_id: string;
   customer_id: string;
-  status: 'Created' | 'Pending' | 'Approved' | 'Rejected';
+  status: OrderStatus;
   total_amount: number;
   requested_time: string; // ISO timestamp
   lines?: OrderRequestLine[]; // Optional for easier access in demo
@@ -95,7 +119,7 @@ export interface KPISaleMonth {
 export interface WeeklyPlan {
   id: string;
   sale_id: string;
-  status: 'Draft' | 'Submitted' | 'Approved' | 'Rejected';
+  status: WeeklyPlanStatus;
   week_start: string; // YYYY-MM-DD
 }
 
@@ -159,7 +183,7 @@ export interface Plan {
   district: string;
   province?: string;
   note?: string;
-  status: 'Chưa duyệt' | 'Đã duyệt';
+  status: PlanStatus;
   created_at_server: string;
 }
 
@@ -217,6 +241,30 @@ export interface SpecialPriceRequest {
   sale_id: string;
   customer_id: string;
   product_id: string;
-  status: 'Pending' | 'Approved' | 'Rejected';
+  status: SpecialPriceRequestStatus;
   requested_time: string;
+}
+
+export interface RevenueFact {
+  id: string;
+  date: string; // YYYY-MM-DD
+  province: string;
+  sale_id: string;
+  sale_name: string;
+  customer_id: string;
+  revenue: number;
+  visits_completed: number;
+  pending_requests: number;
+  active_customers: number;
+}
+
+export type Lang = 'VI' | 'EN';
+
+export interface UserSettings {
+  user_id: string;
+  language: Lang;
+  dark_mode?: boolean;
+  notifications?: boolean;
+  auto_sync?: boolean;
+  font_size?: 'Small' | 'Normal' | 'Large';
 }
